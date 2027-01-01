@@ -1,17 +1,20 @@
-
 escape: . ^ $ * + ? \ | [ ] ( ) { }
+
+eza -a --bytes -l -g --group-directories-first --icons -t modified -s name
 
 sed -i -e ':a;N;$!ba' -e 's/^ *//gm' -e 's/\n/ /g' frio
 sed -i -e ':a;N;$!ba;s/\n//g' -e 's/\\//g' frln
 sed -i -e ':a;N;$!ba;s/\n/ /g' tracked
 
-/etc/vconsole.conf: FONT=sun12x22
+du -h --max-depth=1 ~/ | sort -h
 
 show numerical file permissions: stat -c '%a' ~/.local/bin/*
 
 list running daemons: pgrep daemon | xargs ps -p
 
 sudo kill -9 pid
+
+/etc/vconsole.conf: FONT=sun12x22
 
 gpg --keyserver-options auto-key-retrieve --verify archlinux-*-x86_64.iso.sig
 
@@ -27,8 +30,6 @@ pacman -Qq | wc -l
 MOZ_LOG="FFmpegVideo:5"
 
 sudo libinput list-devices
-
-eza -a --bytes -l -g --group-directories-first --icons -t modified -s name
 
 sudo journalctl --since "2020-12-10 17:15:00"
 
@@ -50,7 +51,7 @@ find files larger than 5M: find /where -size +5M -ls
 
 replace newline with space: paste -sd ' ' in > out
 
-/etc/fstab fmask=0137,dmask=0027
+systemd.tpm2_measured_os=0
 
 tar -I 'zstd -T0 -1' -cf - * | age -p -o Pictures-$(date +"%Y-%m-%d").tar.zst.age
 
@@ -197,7 +198,8 @@ systemd-analyze verify ~/.config/systemd/user/name.service
 systemd-analyze security --user name.service
 journalctl --user -u name.service -f
 _________________
-LOCAL LLM
+
+local LLM:
 
 download and cache:
 podman run --rm -v ~/.cache/huggingface:/root/.cache/huggingface \
