@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# Screenshot utility
+# Super+F1: Full screen
+# Super+F2: Region
+
+set -Eeuo pipefail
+umask 077
+
+readonly screenshot_dir="$HOME/Pictures/Screenshots"
+
+# Validate arguments before doing anything
+case "${1:-}" in
+    ""|--full)
+        mode=full
+        ;;
+    -g|--region)
+        mode=region
+        ;;
+    *)
+        printf 'Usage: %s [-g|--region|--full]\n' "$0" >&2
+        exit 2
+        ;;
+esac
+
+# Check required dependencies
+for cmd in grim notify-send; do
+    if ! command -v "$cmd" >/dev/null 2>&1; then
+        printf 'Error: Required command not found: %s\n' "$cmd" >&2
+        exit 127
+    fi
+done
+
+if [[ "$mode" == region ]] && ! command -v slurp >/dev/null 2>&1; then
+    printf 'Error: Required command not found: slurp\n' >&2
+    exit 127
+fi
+
+# Create screenshot directory
+if ! mkdir -p -- "$screenshot_dir"; then
+    printf 'Error: Cannot create screenshot directory: %s\n' "$screenshot_dir" >&2
+    exit 1
+fi
+
+# Generate a unique filename without overwriting existing files
+timestamp=$(date +%Y%m%d_%H%M%S_%N) || {
+    printf 'Error: Failed to generate timestamp.\n' >&2
+    exit 1
+}
+
+f="$screenshot_dir/$timestamp.png"
+
+# Reserve the filename exclusively
+if ! (set -o noclobber; : > "$f") 2>/dev/null; then
+    printf 'Error: Screenshot filename already exists: %s\n' "$f" >&2
+    exit 1
+fi
+
+# Remove incomplete screenshots
+cleanup() {
+    local status=$?
+    if (( status != 0 )); then
+        rm -f -- "$f"
+        printf 'Error: Screenshot operation failed.\n' >&2
+    fi
+}
+
+trap cleanup EXIT
+
+# Capture screenshot
+case "$mode" in
+    region)
+        if ! geom=$(slurp); then
+            # User cancelled selection; not an error
+            exit 0
+        fi
+
+        if [[ -z "$geom" ]]; then
+            exit 0
+        fi
+
+        grim -g "$geom" "$f"
+        ;;
+    full)
+        grim "$f"
+        ;;
+esac
+
+# Ensure the resulting screenshot exists and is nonempty
+if [[ ! -s "$f" ]]; then
+    printf 'Error: Screenshot was not created successfully.\n' >&2
+    exit 1
+fi
+
+# Do not remove the image if notification fails
+trap - EXIT
+
+if ! notify-send \
+    -i "$f" \
+    "Screenshot saved." \
+    -h "string:image-path:$f"; then
+    printf 'Warning: Screenshot saved, but notification failed.\n' >&2
+fi

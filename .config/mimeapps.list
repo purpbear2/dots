@@ -1,0 +1,40 @@
+[Default Applications]
+# Images
+image/gif=imv-dir.desktop;
+image/jpeg=imv-dir.desktop;
+image/png=imv-dir.desktop;
+image/svg+xml=imv-dir.desktop;
+
+# Media and terminal
+video/x-matroska=io.mpv.Mpv.desktop;
+x-scheme-handler/terminal=ghostty.desktop;
+
+# Other
+application/octet-stream=hexyl.desktop;
+application/pdf=org.pwmt.zathura-pdf-poppler.desktop;
+application/vnd.ms-publisher=org.neovim.nvim.desktop;
+application/x-desktop=org.neovim.nvim.desktop;
+application/x-theme=org.neovim.nvim.desktop;
+
+# Text and code editors
+application/javascript=org.neovim.nvim.desktop;
+application/json=org.neovim.nvim.desktop;
+application/schema+json=org.neovim.nvim.desktop;
+application/toml=org.neovim.nvim.desktop;
+application/typescript=org.neovim.nvim.desktop;
+application/x-perl=org.neovim.nvim.desktop;
+application/x-shellscript=org.neovim.nvim.desktop;
+application/x-yaml=org.neovim.nvim.desktop;
+application/xml=org.neovim.nvim.desktop;
+application/yaml=org.neovim.nvim.desktop;
+text/*=org.neovim.nvim.desktop;
+
+# Web and browser
+text/html=firefox.desktop;
+x-scheme-handler/about=firefox.desktop;
+x-scheme-handler/http=firefox.desktop;
+x-scheme-handler/https=firefox.desktop;
+x-scheme-handler/unknown=firefox.desktop;
+
+[Added Associations]
+# User overrides

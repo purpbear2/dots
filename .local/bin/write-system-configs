@@ -1,0 +1,282 @@
+#!/usr/bin/env bash
+# Restore backups and configure a new Arch Linux installation
+
+set -euo pipefail
+
+# Configuration
+BACKUP_DIR="${BACKUP_DIR:-$HOME/Downloads}"
+PAM_FILE="/etc/security/pam_env.conf"
+
+# Restore groups
+SYNC_GROUPS=(
+  ".local/share|bubblejail zoxide"
+  ".config|BraveSoftware bat dconf Kvantum mozilla nextdns"
+  "|.ssh BrowserProfiles Packages Pictures Playlists Videos Documents"
+)
+
+# User units check
+REQUIRED_USER_UNITS=(
+  pipewire.service
+  pipewire-pulse.service
+  wireplumber.service
+)
+
+# Logging (color only when the corresponding stream is a TTY)
+if [[ -t 1 ]]; then GREEN=$'\033[1;32m'; RESET_OUT=$'\033[0m'; else GREEN=''; RESET_OUT=''; fi
+if [[ -t 2 ]]; then YELLOW=$'\033[1;33m'; RED=$'\033[1;31m'; RESET_ERR=$'\033[0m'; else YELLOW=''; RED=''; RESET_ERR=''; fi
+
+log()  { printf '%s==> %s%s\n' "$GREEN" "$*" "$RESET_OUT"; }
+warn() { printf '%sWarning: %s%s\n' "$YELLOW" "$*" "$RESET_ERR" >&2; }
+err()  { printf '%sError: %s%s\n' "$RED" "$*" "$RESET_ERR" >&2; exit 1; }
+
+# Tiered Execution Functions
+SKIPPED=()
+critical() { if ! "$@"; then err "CRITICAL FAILURE: $*"; fi; }
+optional() { if ! "$@"; then warn "Skipping optional step: $*"; SKIPPED+=("$*"); fi; }
+backup()   { critical sudo cp -p "$1" "$1.bak"; }
+
+# Pre-flight checks
+log "Running pre-flight checks..."
+
+[[ $EUID -ne 0 ]] || err "Do not run this as root; run as your normal user (sudo is used where needed)."
+[[ -n "${XDG_RUNTIME_DIR:-}" ]] || err "No login session found (XDG_RUNTIME_DIR unset); 'systemctl --user' would fail. Log in normally and retry."
+
+# Hard requirements
+for cmd in rsync systemctl sudo; do
+  command -v "$cmd" &>/dev/null || err "Required command '$cmd' not found. Install it first."
+done
+
+# Soft requirements
+BAT_AVAILABLE=true
+if ! command -v bat &>/dev/null; then
+  warn "'bat' not found. Skipping bat cache rebuild."
+  BAT_AVAILABLE=false
+fi
+
+GSETTINGS_AVAILABLE=true
+if ! command -v gsettings &>/dev/null; then
+  warn "'gsettings' not found. Skipping GTK settings."
+  GSETTINGS_AVAILABLE=false
+fi
+
+YA_AVAILABLE=true
+if ! command -v ya &>/dev/null; then
+  warn "'ya' (Yazi package manager) not found. Skipping Yazi plugin installation."
+  YA_AVAILABLE=false
+fi
+
+# Backup directory validation
+[[ -d "$BACKUP_DIR" ]] || err "Backup directory '$BACKUP_DIR' does not exist. Aborting."
+[[ -r "$BACKUP_DIR" && -x "$BACKUP_DIR" ]] || err "Backup directory '$BACKUP_DIR' is not readable or accessible."
+
+# Verify every required backup source exists and is readable
+missing=()
+unreadable=()
+
+for group in "${SYNC_GROUPS[@]}"; do
+  base="${group%%|*}"
+  read -r -a names <<< "${group#*|}"
+
+  for name in "${names[@]}"; do
+    src="$BACKUP_DIR${base:+/$base}/$name"
+
+    if [[ ! -e "$src" ]]; then
+      missing+=("${base:+$base/}$name")
+    elif [[ -d "$src" ]]; then
+      if [[ ! -r "$src" || ! -x "$src" ]]; then
+        unreadable+=("${base:+$base/}$name")
+      fi
+    elif [[ ! -r "$src" ]]; then
+      unreadable+=("${base:+$base/}$name")
+    fi
+  done
+done
+
+if (( ${#missing[@]} )); then
+  err "Missing from backup ($BACKUP_DIR): ${missing[*]}"
+fi
+
+if (( ${#unreadable[@]} )); then
+  err "Unreadable backup sources: ${unreadable[*]}"
+fi
+
+# PAM file check
+[[ -f "$PAM_FILE" && -r "$PAM_FILE" ]] || err "PAM environment file '$PAM_FILE' is missing or unreadable."
+
+# Check systemd user manager access and verify required units
+systemctl --user show-environment &>/dev/null || err "Cannot connect to the systemd user manager; log in normally and retry."
+
+missing_units=()
+for unit in "${REQUIRED_USER_UNITS[@]}"; do
+  systemctl --user cat "$unit" &>/dev/null || missing_units+=("$unit")
+done
+
+if (( ${#missing_units[@]} )); then
+  err "Missing user unit(s): ${missing_units[*]} (install the package or restore your custom unit files first)."
+fi
+
+# Authenticate sudo now and keep it alive
+critical sudo -v
+
+(
+  while kill -0 "$$" 2>/dev/null; do
+    if ! sudo -n -v 2>/dev/null; then
+      warn "sudo keepalive stopped; later sudo steps may prompt."
+      exit 0
+    fi
+    sleep 50
+  done
+) &
+
+SUDO_KEEPALIVE_PID=$!
+trap 'kill -- "$SUDO_KEEPALIVE_PID" 2>/dev/null || :' EXIT
+
+log "Pre-flight checks passed."
+
+# Restore user data and configuration
+log "Syncing configuration from backup ($BACKUP_DIR)..."
+
+# CRITICAL: These syncs must succeed to ensure system state consistency
+for group in "${SYNC_GROUPS[@]}"; do
+  base="${group%%|*}"
+  dest="$HOME${base:+/$base}"
+
+  read -r -a names <<< "${group#*|}"
+
+  srcs=()
+
+  for name in "${names[@]}"; do
+    # Documents is handled separately to apply its exclusion correctly
+    if [[ "$name" == "Documents" && -z "$base" ]]; then
+      continue
+    fi
+
+    srcs+=("$BACKUP_DIR${base:+/$base}/$name")
+  done
+
+  critical mkdir -p "$dest"
+
+  if (( ${#srcs[@]} )); then
+    critical rsync -a "${srcs[@]}" "$dest"/
+  fi
+
+  # Restore Documents while excluding Documents/linuxnotes
+  if [[ -z "$base" ]] && [[ " ${names[*]} " == *" Documents "* ]]; then
+    critical mkdir -p "$dest/Documents"
+
+    critical rsync -a \
+      --exclude='/linuxnotes' \
+      "$BACKUP_DIR/Documents/" \
+      "$dest/Documents"/
+  fi
+done
+
+# Build bat cache
+if [[ "$BAT_AVAILABLE" == true ]]; then
+  log "Rebuilding bat syntax cache..."
+  optional bat cache --build
+fi
+
+# Install yazi plugins and flavors
+if [[ "$YA_AVAILABLE" == true ]]; then
+  log "Installing Yazi plugins and flavors..."
+
+  for pkg in BennyOe/tokyo-night imsi32/yatline wekauwau/yatline-tokyo-night ; do
+    optional ya pkg add "$pkg"
+  done
+else
+  log "Skipping Yazi plugin installation (ya not available)."
+fi
+
+# Secure permissions
+if [[ -d "$HOME/.ssh" ]]; then
+  log "Securing ~/.ssh permissions..."
+
+  # All SSH directories: 700
+  critical find "$HOME/.ssh" -type d -exec chmod 700 {} +
+
+  # Public keys: 644
+  critical find "$HOME/.ssh" -type f -name '*.pub' -exec chmod 644 {} +
+
+  # Private keys and other SSH files: 600
+  critical find "$HOME/.ssh" -type f ! -name '*.pub' -exec chmod 600 {} +
+fi
+
+if [[ -d "$HOME/.gnupg" ]]; then
+  log "Securing ~/.gnupg permissions..."
+  critical chmod 700 "$HOME/.gnupg"
+  critical find "$HOME/.gnupg" -type d -exec chmod 700 {} +
+  critical find "$HOME/.gnupg" -type f -exec chmod 600 {} +
+fi
+
+if [[ -f "$HOME/.config/wgetrc" ]]; then
+  log "Securing ~/.config/wgetrc permissions..."
+  critical chmod 600 "$HOME/.config/wgetrc"
+fi
+
+if [[ -f "$HOME/.config/zsh/.zsh_history" ]]; then
+  log "Securing ~/.config/zsh/.zsh_history permissions..."
+  critical chmod 600 "$HOME/.config/zsh/.zsh_history"
+fi
+
+log "User configuration restoration complete."
+
+# Desktop & Theme Setup
+if [[ "$GSETTINGS_AVAILABLE" == true ]]; then
+  log "Setting GTK theme to Tokyonight Dark..."
+
+  if gsettings list-keys org.gnome.desktop.interface &>/dev/null; then
+    optional gsettings set org.gnome.desktop.interface gtk-theme "Tokyonight-Dark"
+
+    log "Setting GTK icon theme to Papirus-Dark..."
+    optional gsettings set org.gnome.desktop.interface icon-theme "Papirus-Dark"
+
+    log "Setting GTK color scheme to prefer dark..."
+    optional gsettings set org.gnome.desktop.interface color-scheme "prefer-dark"
+
+    log "Enable middle-click paste..."
+    optional gsettings set org.gnome.desktop.interface gtk-enable-primary-paste true
+  else
+    warn "GTK schemas not found. Cannot set theme, icons, or middle-click paste."
+  fi
+fi
+
+if command -v papirus-folders &>/dev/null; then
+  log "Set GTK icon theme color..."
+  optional sudo papirus-folders -C cyan --theme Papirus-Dark
+else
+  warn "papirus-folders not found. Skipping folder color setup."
+fi
+
+# Systemd Journal Size
+log "Limiting systemd journal size to 50M..."
+critical sudo mkdir -p /etc/systemd/journald.conf.d/
+critical sudo tee /etc/systemd/journald.conf.d/99-journal-size.conf > /dev/null <<< $'[Journal]\nSystemMaxUse=50M'
+optional sudo systemctl restart systemd-journald
+
+# PAM Configuration for ZDOTDIR
+if grep -q '^ZDOTDIR' "$PAM_FILE"; then
+  warn "ZDOTDIR already present in $PAM_FILE; leaving it unchanged."
+else
+  log "Configuring ZDOTDIR in pam_env.conf..."
+  backup "$PAM_FILE"
+  critical sudo tee -a "$PAM_FILE" > /dev/null <<< $'\n'"ZDOTDIR DEFAULT=$HOME/.config/zsh"
+fi
+
+# HuggingFace Cache
+log "Make HuggingFace directory"
+optional mkdir -p "$HOME/.cache/huggingface"
+
+# Audio & Maintenance Services
+log "Enabling PipeWire & WirePlumber user services..."
+critical systemctl --user enable pipewire.service pipewire-pulse.service wireplumber.service
+
+log "Enable fstrim.timer..."
+critical sudo systemctl enable --now fstrim.timer
+
+log "System configuration complete."
+
+if (( ${#SKIPPED[@]} )); then
+  warn "Optional steps that were skipped:"
+  printf '  - %s\n' "${SKIPPED[@]}" >&2
+fi

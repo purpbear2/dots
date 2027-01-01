@@ -1,0 +1,13 @@
+# Global settings
+border-radius=11
+border-size=2
+default-timeout=5000
+
+# Colors
+background-color=#1a1b26ED
+border-color=#bb9af7
+progress-color=over #1a1b26
+text-color=#c0caf5
+
+[urgency=high]
+border-color=#e0af68

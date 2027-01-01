@@ -1,0 +1,30 @@
+[common]
+executable_name = "/usr/bin/firefox"
+dbus_name = "org.mozilla.*"
+
+[wayland]
+
+[home_share]
+home_paths = [
+    "Downloads",
+    ".config/mozilla",
+]
+
+[direct_rendering]
+
+[pipewire]
+
+[slirp4netns]
+
+[mpris]
+player_name = "firefox.*"
+
+[debug]
+raw_bwrap_args = [
+    "--setenv",
+    "GTK_ICON_THEME",
+    "Papirus-Dark",
+    "--setenv",
+    "GTK_THEME",
+    "Tokyonight-Dark",
+]
